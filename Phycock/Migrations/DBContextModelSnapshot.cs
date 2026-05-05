@@ -307,6 +307,10 @@ namespace Phycock.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("UserId", "RecordDate", "RecordTiming")
+                        .IsUnique()
+                        .HasFilter("[DelFlag] = 0");
+
                     b.ToTable("HealthRecord");
                 });
 
