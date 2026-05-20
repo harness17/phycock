@@ -288,6 +288,9 @@ namespace Phycock.Migrations
                     b.Property<DateTime>("RecordDate")
                         .HasColumnType("datetime2");
 
+                    b.Property<TimeOnly?>("RecordTime")
+                        .HasColumnType("time");
+
                     b.Property<int>("RecordTiming")
                         .HasColumnType("int");
 
@@ -307,7 +310,7 @@ namespace Phycock.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId", "RecordDate", "RecordTiming")
+                    b.HasIndex("UserId", "RecordDate", "RecordTiming", "RecordTime")
                         .IsUnique()
                         .HasFilter("[DelFlag] = 0");
 
