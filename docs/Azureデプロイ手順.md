@@ -4,8 +4,8 @@ PhycockをWindows Azure App ServiceとAzure SQL Databaseへ初回配置する手
 2026-07-28にFree App Serviceプランで、ログイン、Member作成、体調・睡眠登録、週次の印刷・PDF保存まで確認しました。
 
 - サンプルサイト: <https://phycock-e8a6gwh3h3h8hgh7.japanwest-01.azurewebsites.net/>
-- 公開用の共通ログイン情報はありません。
-- パスワード、接続文字列、発行資格情報はリポジトリへ保存しません。
+- 公開用アカウントはREADMEに記載します。公開環境へ実データを登録しません。
+- Bootstrap用パスワード、接続文字列、発行資格情報はリポジトリへ保存しません。READMEの公開デモ用パスワードだけは例外です。
 
 ## 1. 構成
 

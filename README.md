@@ -6,7 +6,14 @@
 
 [Azure サンプルサイト](https://phycock-e8a6gwh3h3h8hgh7.japanwest-01.azurewebsites.net/)
 
-ログインが必要です。公開用の共通アカウントやパスワードは提供していません。
+公開用アカウント:
+
+| ロール | メールアドレス | パスワード |
+|---|---|---|
+| Admin | `admin1@sample.jp` | `Admin1!` |
+| Member | `member1@sample.jp` | `Member1!` |
+
+公開環境にはサンプルデータだけを登録してください。Adminは全Memberの閲覧・管理ができます。
 
 ---
 
