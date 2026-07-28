@@ -34,6 +34,13 @@ backup-*/
 .env
 .env.local
 appsettings.Development.json
+appsettings.Azure.json
+appsettings.*.local.json
+
+# Azure publish profiles and credentials are environment specific.
+Phycock/Properties/PublishProfiles/*.pubxml
+!Phycock/Properties/PublishProfiles/IIS.pubxml
+Phycock/Properties/PublishProfiles/*.pubxml.user
 
 # Dependencies
 node_modules/

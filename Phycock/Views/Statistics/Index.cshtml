@@ -1,7 +1,10 @@
 @model Phycock.Models.StatisticsViewModel
+@inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment HostEnvironment
 @{
     ViewData["Title"] = "統計";
     var isPrint = Context.Request.Query["print"] == "1";
+    var useBrowserPrint = HostEnvironment.EnvironmentName == "Azure";
+    var invokeBrowserPrint = isPrint && useBrowserPrint && Context.Request.Query["browserPrint"] == "1";
     if (isPrint)
     {
         ViewData["Print"] = true;
@@ -62,7 +65,8 @@
         <button id="reloadStats" type="button" class="btn btn-outline-primary text-nowrap">更新</button>
         <button id="exportPdf" type="button" class="btn btn-outline-secondary text-nowrap">
             <span class="pdf-export-idle">
-                <i class="fa-regular fa-file-pdf"></i> PDF出力
+                <i class="fa-regular fa-file-pdf"></i>
+                @(useBrowserPrint ? "印刷・PDF保存" : "PDF出力")
             </span>
             <span class="pdf-export-loading d-none">
                 <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
@@ -506,6 +510,8 @@
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
     <script>
         const isPrintMode = @(isPrint ? "true" : "false");
+        const useBrowserPrint = @(useBrowserPrint ? "true" : "false");
+        const invokeBrowserPrint = @(invokeBrowserPrint ? "true" : "false");
         const printSection = '@printSection';
         const currentWeekStart = '@weekStartIso';
         const currentMonthStart = '@monthStartIso';
@@ -919,7 +925,7 @@
         }
 
         if (isPrintMode) {
-            // ポイント: print=1 のときはサーバー側 Playwright が描画完了を window.chartsReady で検知する
+            // print=1 は Playwright とブラウザ印刷で共用する。
             // section に応じて描画するチャートを切り替える（不在の canvas を触らない）
             if (printSection === 'monthly') {
                 createMonthlyReportChart();
@@ -931,6 +937,10 @@
             // requestAnimationFrame 2回でレイアウト確定 → chartsReady を立てる
             requestAnimationFrame(() => requestAnimationFrame(() => {
                 window.chartsReady = true;
+                if (invokeBrowserPrint) {
+                    window.addEventListener('afterprint', () => window.close(), { once: true });
+                    window.print();
+                }
             }));
         } else {
             $('#weekStart').val(currentWeekStart);
@@ -1001,6 +1011,20 @@
                 const ws = $('#weekStart').val();
                 const activeTab = document.querySelector('.nav-tabs .nav-link.active');
                 const section = activeTab?.dataset.bsTarget === '#monthly' ? 'monthly' : 'weekly';
+
+                if (useBrowserPrint) {
+                    // Azure Windows App Service ではサーバー側 Chromium が制限されるため、
+                    // 認証済みブラウザ自身で印刷用ページを描画して PDF 保存を選べるようにする。
+                    const printUrl = '@Url.Action("Index", "Statistics")'
+                        + '?print=1&browserPrint=1&weekStart=' + encodeURIComponent(ws)
+                        + '&section=' + section;
+                    const printWindow = window.open(printUrl, '_blank');
+                    if (!printWindow) {
+                        alert('印刷画面を開けませんでした。ポップアップを許可してから再度お試しください。');
+                    }
+                    return;
+                }
+
                 const url = '@Url.Action("ExportPdf", "Statistics")'
                     + '?weekStart=' + encodeURIComponent(ws) + '&section=' + section;
 

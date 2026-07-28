@@ -9,9 +9,19 @@ using Phycock.Service;
 
 var builder = WebApplication.CreateBuilder(args);
 
+var phycockConnection = builder.Configuration.GetConnectionString("PhycockConnection");
+if (string.IsNullOrWhiteSpace(phycockConnection))
+{
+    throw new InvalidOperationException(
+        $"ConnectionStrings:PhycockConnection is not configured for the {builder.Environment.EnvironmentName} environment.");
+}
+
 // Data Protection キーの永続化
-// IIS環境でワーカープロセス再起動後もキーを維持し、認証クッキーの復号を可能にする
-var keysFolder = Path.Combine(builder.Environment.ContentRootPath, "DataProtectionKeys");
+// Azure App Service では HOME 配下を使い、再デプロイ後も認証 Cookie を復号できるようにする。
+var azureHome = Environment.GetEnvironmentVariable("HOME");
+var keysFolder = builder.Environment.IsEnvironment("Azure") && !string.IsNullOrWhiteSpace(azureHome)
+    ? Path.Combine(azureHome, "DataProtectionKeys", "Phycock")
+    : Path.Combine(builder.Environment.ContentRootPath, "DataProtectionKeys");
 builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(keysFolder))
     .SetApplicationName("Phycock");
@@ -22,7 +32,7 @@ builder.Services.AddControllersWithViews()
 
 // DBContext
 builder.Services.AddDbContextPool<DBContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("PhycockConnection")));
+    options.UseSqlServer(phycockConnection));
 
 // Response compression
 builder.Services.AddResponseCompression(options =>
@@ -63,7 +73,10 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.AccessDeniedPath = "/RootError/StatusCode/403";
     options.ExpireTimeSpan = TimeSpan.FromMinutes(1440);
     options.Cookie.HttpOnly = true;
-    options.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+        ? CookieSecurePolicy.SameAsRequest
+        : CookieSecurePolicy.Always;
+    options.Cookie.SameSite = SameSiteMode.Lax;
 });
 
 // Session
@@ -71,6 +84,11 @@ builder.Services.AddSession(options =>
 {
     options.IdleTimeout = TimeSpan.FromMinutes(1440);
     options.Cookie.HttpOnly = true;
+    options.Cookie.IsEssential = true;
+    options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+        ? CookieSecurePolicy.SameAsRequest
+        : CookieSecurePolicy.Always;
+    options.Cookie.SameSite = SameSiteMode.Lax;
 });
 
 // IHttpContextAccessor (EntityBase用)
@@ -136,7 +154,10 @@ if (!skipDatabaseInitialization)
         var sp = scope.ServiceProvider;
         var context = sp.GetRequiredService<DBContext>();
         await context.Database.MigrateAsync();
-        await SeedAsync(sp);
+        await StartupSeeder.SeedAsync(
+            sp.GetRequiredService<RoleManager<ApplicationRole>>(),
+            sp.GetRequiredService<UserManager<ApplicationUser>>(),
+            builder.Configuration);
     }
 }
 
@@ -182,44 +203,3 @@ app.MapControllerRoute(
     pattern: "{controller=Home}/{action=Index}/{id?}");
 
 app.Run();
-
-/// <summary>
-/// 初期ロール・ユーザーを作成する。既に存在する場合はスキップされる。
-/// </summary>
-static async Task SeedAsync(IServiceProvider sp)
-{
-    var roleManager = sp.GetRequiredService<RoleManager<ApplicationRole>>();
-    var userManager = sp.GetRequiredService<UserManager<ApplicationUser>>();
-    var context = sp.GetRequiredService<DBContext>();
-
-    // ロール作成
-    if (!await roleManager.RoleExistsAsync(ApplicationRoleType.Admin.ToString()))
-        await roleManager.CreateAsync(new ApplicationRole { Id = "1", Name = ApplicationRoleType.Admin.ToString() });
-
-    if (!await roleManager.RoleExistsAsync(ApplicationRoleType.Member.ToString()))
-        await roleManager.CreateAsync(new ApplicationRole { Id = "2", Name = ApplicationRoleType.Member.ToString() });
-
-    // 初期ユーザー作成（ユーザーが1件もない場合のみ）
-    if (!context.Users.Any())
-    {
-        var adminUser = new ApplicationUser
-        {
-            Id = "1",
-            Email = "admin1@sample.jp",
-            UserName = "admin1@sample.jp",
-            ApplicationRoleName = ApplicationRoleType.Admin.ToString()
-        };
-        await userManager.CreateAsync(adminUser, "Admin1!");
-        await userManager.AddToRoleAsync(adminUser, ApplicationRoleType.Admin.ToString());
-
-        var memberUser = new ApplicationUser
-        {
-            Id = "2",
-            Email = "member1@sample.jp",
-            UserName = "member1@sample.jp",
-            ApplicationRoleName = ApplicationRoleType.Member.ToString()
-        };
-        await userManager.CreateAsync(memberUser, "Member1!");
-        await userManager.AddToRoleAsync(memberUser, ApplicationRoleType.Member.ToString());
-    }
-}

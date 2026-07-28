@@ -1,5 +1,6 @@
 using Dev.CommonLibrary.Entity;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Moq;
@@ -7,6 +8,7 @@ using Phycock.Controllers;
 using Phycock.Entity;
 using Phycock.Repository;
 using Phycock.Service;
+using System.Reflection;
 using System.Security.Claims;
 using Xunit;
 
@@ -16,7 +18,9 @@ namespace Tests.Statistics
     {
         private const string MemberUserId = "member-1";
 
-        private static StatisticsController CreateController(string role = "Member")
+        private static StatisticsController CreateController(
+            string role = "Member",
+            string environmentName = "Development")
         {
             var healthRepo = new Mock<HealthRecordRepository>(null!);
             var sleepRepo = new Mock<SleepRecordRepository>(null!);
@@ -46,7 +50,9 @@ namespace Tests.Statistics
                 service,
                 userManagementService,
                 pdfExportService.Object,
-                periodReflectionService.Object);
+                periodReflectionService.Object,
+                Mock.Of<IWebHostEnvironment>(environment =>
+                    environment.EnvironmentName == environmentName));
 
             var claims = new List<Claim>
             {
@@ -99,6 +105,50 @@ namespace Tests.Statistics
 
             var badRequest = Assert.IsType<BadRequestObjectResult>(result);
             Assert.NotNull(badRequest.Value);
+        }
+
+        [Fact]
+        public void NormalizeReportStart_MonthlyJuneFirst_ReturnsJuneFirst()
+        {
+            var result = NormalizeReportStart(new DateTime(2026, 6, 1), isMonthly: true);
+
+            Assert.Equal(new DateTime(2026, 6, 1), result);
+        }
+
+        [Fact]
+        public void NormalizeReportStart_MonthlyJanuaryFirst_ReturnsJanuaryFirst()
+        {
+            var result = NormalizeReportStart(new DateTime(2026, 1, 1), isMonthly: true);
+
+            Assert.Equal(new DateTime(2026, 1, 1), result);
+        }
+
+        [Fact]
+        public void NormalizeReportStart_WeeklyJuneFirst_ReturnsPreviousSunday()
+        {
+            var result = NormalizeReportStart(new DateTime(2026, 6, 1), isMonthly: false);
+
+            Assert.Equal(new DateTime(2026, 5, 31), result);
+        }
+
+        [Fact]
+        public async Task ExportPdf_AzureEnvironment_ReturnsNotFound()
+        {
+            var controller = CreateController(environmentName: "Azure");
+
+            var result = await controller.ExportPdf(DateTime.Today);
+
+            Assert.IsType<NotFoundResult>(result);
+        }
+
+        private static DateTime NormalizeReportStart(DateTime date, bool isMonthly)
+        {
+            var method = typeof(StatisticsController).GetMethod(
+                "NormalizeReportStart",
+                BindingFlags.NonPublic | BindingFlags.Static);
+
+            Assert.NotNull(method);
+            return Assert.IsType<DateTime>(method.Invoke(null, new object?[] { date, isMonthly }));
         }
     }
 }

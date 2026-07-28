@@ -1,10 +1,10 @@
 # Playwright / PDF出力 環境構築手順
 
-統計の週次レポート PDF 出力は、サーバー側で **Playwright（Chromium ヘッドレス）** を起動し、
-アプリ自身のページ（`/Statistics?print=1`）を内部レンダリングして PDF 化する。
+ローカル開発とローカルIISの週次・月次レポートPDFは、サーバー側で
+**Playwright（Chromiumヘッドレス）**を起動し、アプリ自身の印刷用ページをPDF化する。
 
-このため、**どの環境でも Playwright のブラウザ本体（Chromium）を別途インストールする**必要がある。
-NuGet パッケージ `Microsoft.Playwright` を参照しているだけでは動かない。
+Azure Windows App Serviceではこの方式を使用せず、認証済みブラウザの印刷画面からPDF保存する。
+そのためAzureへのChromiumインストールは不要。
 
 ```
 PDF出力リクエスト
@@ -31,7 +31,7 @@ PDF出力リクエスト
 |----|---------------|---------|
 | 未設定 | `%USERPROFILE%\AppData\Local\ms-playwright` | ローカル開発 |
 | 固定パス（例 `C:\playwright-browsers`） | そのフォルダ | IIS（複数アカウントで共有） |
-| `0` | アプリの出力フォルダ内（`bin\...\.playwright\.local-browsers` 相当） | **Azure・コンテナ（アプリと一緒に配布）** |
+| `0` | アプリの出力フォルダ内（`bin\...\.playwright\.local-browsers` 相当） | 自己完結したテスト環境 |
 
 > **要点**: IIS のアプリプール ID やクラウドのサンドボックスは、開発者のユーザープロファイルを参照できない。
 > 「未設定」のままだとブラウザが見つからず PDF 出力が失敗する。環境に応じて明示的に指定する。
@@ -90,46 +90,18 @@ icacls "C:\playwright-browsers" /grant "IIS_IUSRS:(OI)(CI)(RX)" /T
 
 ### 3. Azure App Service（Windows）
 
-クラウドのサンドボックスにはユーザープロファイルも事前インストールしたブラウザも無い。
-**ブラウザをアプリと一緒に配布する**のが最も確実（`PLAYWRIGHT_BROWSERS_PATH=0`）。
+`ASPNETCORE_ENVIRONMENT=Azure` の場合、統計画面は「PDF出力」ではなく
+「印刷・PDF保存」を表示する。クリックすると認証済みブラウザで印刷用ページを開き、
+Chart.jsの描画完了後に印刷画面を表示する。
 
-#### 3-1. 発行時にブラウザを同梱する
+利用者は印刷先で「PDFに保存」を選択する。Chromium本体と
+`PLAYWRIGHT_BROWSERS_PATH` の設定は不要。
 
-CI / ローカルのどちらでも、publish 後にアプリ出力フォルダへブラウザを入れる。
+Windows App Serviceの実動確認では、サーバー側Chromiumからループバックへのアクセスが
+`ERR_NETWORK_ACCESS_DENIED`、公開URLへの自己アクセスがHTTP 503になったため、
+プラン変更ではなくブラウザ印刷へ分離した。
 
-```powershell
-# publish
-dotnet publish Phycock/Phycock.csproj -c Release -o ./publish
-
-# publish フォルダ内にブラウザをインストール（0 = 出力フォルダに格納）
-$env:PLAYWRIGHT_BROWSERS_PATH = "0"
-pwsh ./publish/playwright.ps1 install chromium
-
-# publish フォルダごと Azure へ ZIP デプロイ / GitHub Actions など
-```
-
-#### 3-2. App Service のアプリケーション設定（環境変数）
-
-Azure ポータル → App Service → 構成 → アプリケーション設定:
-
-| 名前 | 値 |
-|------|-----|
-| `PLAYWRIGHT_BROWSERS_PATH` | `0` |
-| `ASPNETCORE_ENVIRONMENT` | `Production` |
-| `ConnectionStrings__PhycockConnection` | Azure SQL の接続文字列 |
-
-`PLAYWRIGHT_BROWSERS_PATH=0` にすると、アプリは自分の配置フォルダ内のブラウザを参照する。
-プロファイル権限の問題が起きない。
-
-#### 3-3. 注意点
-
-- App Service Windows でもプロセス起動数・メモリに制限がある。PDF出力は Chromium を毎回起動するため、
-  **Basic (B1) 以上**のプランを推奨（Free/Shared では失敗しやすい）。
-- HTTPS のみのバインディングになるため、内部レンダリング URL も `https://` になる。
-  自己署名でない正規証明書なら問題ないが、証明書エラーが出る場合は `PdfExportService` の
-  `BrowserNewContextOptions` に `IgnoreHTTPSErrors = true` を追加する。
-- `web.config` の `PLAYWRIGHT_BROWSERS_PATH` 値（`C:\playwright-browsers`）は **IIS 専用**。
-  Azure ではアプリケーション設定側（`0`）が優先されるよう、デプロイスロットの設定を確認する。
+詳細は[Azureデプロイ手順](Azureデプロイ手順.md)を参照。
 
 ---
 
@@ -171,7 +143,7 @@ ENTRYPOINT ["dotnet", "Phycock.dll"]
 |------|---------------|---------------------------|---------|
 | ローカル開発 | ユーザープロファイル | 未設定 | — |
 | ローカル IIS | `C:\playwright-browsers`（共有） | `C:\playwright-browsers` | `web.config` |
-| Azure App Service (Windows) | アプリ配置フォルダ内 | `0` | App Service アプリ設定 |
+| Azure App Service (Windows) | 不要（利用者のブラウザで印刷） | 不要 | `ASPNETCORE_ENVIRONMENT=Azure` |
 | Azure (Linux) / コンテナ | イメージ内固定パス | `/ms-playwright` 等 | `Dockerfile` の `ENV` |
 
 ---
@@ -183,12 +155,14 @@ ENTRYPOINT ["dotnet", "Phycock.dll"]
 | PDF出力が 500、ログに `Executable doesn't exist` | ブラウザ未インストール | 環境に応じて `playwright.ps1 install chromium` |
 | IIS で 500、ログに `UriFormatException: hostname could not be parsed` | （修正済み）`IServerAddressesFeature` がワイルドカードホストを返す | `StatisticsController.ExportPdf` が現リクエストから URL を組む実装になっているか確認 |
 | サブアプリ配置で内部レンダリングが 404 | URL に PathBase（`/Phycock` 等）が無い | 同上。`Request.PathBase` を URL に含める |
-| Azure で起動はするが PDF だけ失敗 | プラン不足／プロファイル参照不可 | プランを B1 以上に、`PLAYWRIGHT_BROWSERS_PATH=0` を設定 |
+| Azureでボタンが「PDF出力」のまま | 環境名がAzureではない | `ASPNETCORE_ENVIRONMENT=Azure` を設定して再発行 |
+| Azureで印刷画面が開かない | ポップアップが禁止されている | 対象サイトのポップアップを許可して再実行 |
 | HTTPS 証明書エラーでレンダリング失敗 | 内部 URL が https かつ証明書不正 | `BrowserNewContextOptions.IgnoreHTTPSErrors = true` |
 | Linux で `error while loading shared libraries` | OS 依存ライブラリ不足 | コンテナで `playwright install --with-deps chromium` |
 
 ## 確認方法
 
-PDF出力ボタン押下後、HTTP 200 と PDF ファイル（先頭バイト `%PDF`）が返れば成功。
+ローカル/IISはPDF出力後にHTTP 200とPDFファイル（先頭バイト `%PDF`）が返れば成功。
+Azureは「印刷・PDF保存」から週次・月次の印刷画面が開き、グラフを含めてPDF保存できれば成功。
 失敗時は Windows イベントログ（アプリケーション、ソース「.NET Runtime」）または
 コンテナの標準出力で `ExportPdf` の例外を確認する。

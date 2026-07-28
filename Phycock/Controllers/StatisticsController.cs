@@ -22,18 +22,21 @@ namespace Phycock.Controllers
         private readonly UserManagementService _userManagementService;
         private readonly PdfExportService _pdfExportService;
         private readonly PeriodReflectionService _periodReflectionService;
+        private readonly IWebHostEnvironment _hostEnvironment;
         private readonly Logger _logger = Logger.GetLogger();
 
         public StatisticsController(
             StatisticsService service,
             UserManagementService userManagementService,
             PdfExportService pdfExportService,
-            PeriodReflectionService periodReflectionService)
+            PeriodReflectionService periodReflectionService,
+            IWebHostEnvironment hostEnvironment)
         {
             _service = service;
             _userManagementService = userManagementService;
             _pdfExportService = pdfExportService;
             _periodReflectionService = periodReflectionService;
+            _hostEnvironment = hostEnvironment;
         }
 
         [HttpGet]
@@ -145,28 +148,29 @@ namespace Phycock.Controllers
         [HttpGet]
         public async Task<IActionResult> ExportPdf(DateTime? weekStart, string section = "weekly")
         {
+            if (_hostEnvironment.IsEnvironment("Azure"))
+            {
+                // Azure Windows App Service ではサーバー側 Chromium が制限されるため、
+                // 統計画面から認証済みブラウザの印刷機能を使用する。
+                return NotFound();
+            }
+
             try
             {
                 const string loopbackHost = "127.0.0.1";
                 var isMonthly = section == "monthly";
-                var wsDate = NormalizeWeekStart(weekStart);
-                var ws = wsDate.ToString("yyyy-MM-dd");
+                var reportStart = NormalizeReportStart(weekStart, isMonthly);
+                var reportStartText = reportStart.ToString("yyyy-MM-dd");
 
-                // ループバック用の内部URL。IIS in-process では IServerAddressesFeature が
-                // ワイルドカードホスト（http://*:80 等）を返し Uri 解析に失敗するため、
-                // また PathBase を含めないとサブアプリ配置で 404 になるため、現リクエストから組み立てる。
                 var pathBase = Request.PathBase.HasValue ? Request.PathBase.Value : string.Empty;
                 var printSection = isMonthly ? "monthly" : "weekly";
-                // Host ヘッダーを信頼せず、同一プロセスのローカル待受ポートへ固定する。
-                // IIS 等で Host にポートが無い場合は、実際の接続先ポートをフォールバックにする。
                 var loopbackPort = Request.Host.Port ?? HttpContext.Connection.LocalPort;
                 if (loopbackPort <= 0)
                 {
                     loopbackPort = 80;
                 }
-                var url = $"http://{loopbackHost}:{loopbackPort}{pathBase}/Statistics?print=1&weekStart={ws}&section={printSection}";
+                var url = $"http://{loopbackHost}:{loopbackPort}{pathBase}/Statistics?print=1&weekStart={reportStartText}&section={printSection}";
 
-                // PDF表示に必要な認証Cookieだけを Playwright 用に変換（ループバックなので Secure=false）
                 var allowedCookiePrefixes = new[]
                 {
                     ".AspNetCore.Identity.Application",
@@ -201,7 +205,7 @@ namespace Phycock.Controllers
                 }
                 var safeUser = SanitizeFileNamePart(userLabel);
                 var reportLabel = isMonthly ? "月次レポート" : "週次レポート";
-                var period = isMonthly ? wsDate.ToString("yyyy-MM") : ws;
+                var period = isMonthly ? reportStart.ToString("yyyy-MM") : reportStartText;
                 var fileName = $"Phycock_{reportLabel}_{safeUser}_{period}.pdf";
 
                 return File(pdfBytes, "application/pdf", fileName);
@@ -211,6 +215,15 @@ namespace Phycock.Controllers
                 _logger.Error(new LogModel($"PDF出力に失敗しました。weekStart={weekStart:O}, section={section}"), ex);
                 return StatusCode(StatusCodes.Status500InternalServerError, "PDF出力に失敗しました。しばらく時間をおいてから再度お試しください。");
             }
+        }
+
+        /// <summary>PDF対象期間を、月次は月初、週次は直近の日曜日へ正規化する。</summary>
+        private static DateTime NormalizeReportStart(DateTime? date, bool isMonthly)
+        {
+            var rawDate = (date ?? DateTime.Today).Date;
+            return isMonthly
+                ? new DateTime(rawDate.Year, rawDate.Month, 1)
+                : NormalizeWeekStart(rawDate);
         }
 
         /// <summary>ファイル名で使用できない文字を除去する。</summary>
