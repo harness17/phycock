@@ -32,7 +32,13 @@ builder.Services.AddControllersWithViews()
 
 // DBContext
 builder.Services.AddDbContextPool<DBContext>(options =>
-    options.UseSqlServer(phycockConnection));
+    options.UseSqlServer(
+        phycockConnection,
+        sqlOptions =>
+        {
+            // Azure SQL の自動休止解除など、一時的な接続失敗でアプリ起動を失敗させない。
+            sqlOptions.EnableRetryOnFailure();
+        }));
 
 // Response compression
 builder.Services.AddResponseCompression(options =>
