@@ -280,7 +280,7 @@
         <div id="monthlyReflectionContainer" data-reflection-period-type="Monthly" data-reflection-period-start="@monthStartIso">
             @await Html.PartialAsync("_PeriodReflectionDisplay", new Phycock.Views.Statistics.PeriodReflectionDisplayModel
             {
-                Title = "月次の所感",
+                Title = $"月次の所感（{monthlyCalendar.Year}年{monthlyCalendar.Month}月）",
                 Vm = monthlyReflection,
                 ExtraClass = "period-reflection-page-break"
             })
@@ -289,7 +289,9 @@
         <section class="monthly-calendar mb-4">
             <div class="d-flex justify-content-between align-items-start flex-wrap gap-2 mb-3">
                 <div>
-                    <h2 class="h5 mb-1">月次カレンダー</h2>
+                    @* 「年」「月」は C# 識別子として有効な文字のため、@(...) で式の終端を明示しないと
+                       Razor が Year年 というメンバー名として解釈しコンパイルエラーになる *@
+                    <h2 class="h5 mb-1">月次カレンダー（@(monthlyCalendar.Year)年@(monthlyCalendar.Month)月）</h2>
                     <p class="text-muted small mb-0">体調、気分、睡眠合計、通所予定を日別に確認します。</p>
                 </div>
                 <span class="text-muted small">@monthlyCalendar.Year/@monthlyCalendar.Month.ToString("00")</span>
@@ -360,7 +362,7 @@
         </section>
 
         <section class="monthly-chart">
-            <h2 class="h5 mb-1">月次 体調・気分・睡眠</h2>
+            <h2 class="h5 mb-1">月次 体調・気分・睡眠（@(monthlyCalendar.Year)年@(monthlyCalendar.Month)月）</h2>
             <p class="text-muted small mb-3">体調・気分の推移と睡眠内訳を月単位で確認します。</p>
             <div class="monthly-report-chart">
                 <canvas id="monthlyReportChart"></canvas>
@@ -447,7 +449,7 @@
                 $"週次の所感（{weekStart:yyyy/MM/dd} 〜 {weekStart.AddDays(6):yyyy/MM/dd}）",
                 weeklyReflection, "Weekly", weekStartIso),
             ("monthlyReflectionOffcanvas",
-                $"月次の所感（{monthlyCalendar.Year}/{monthlyCalendar.Month:00}）",
+                $"月次の所感（{monthlyCalendar.Year}年{monthlyCalendar.Month}月）",
                 monthlyReflection, "Monthly", monthStartIso)
         }
         : Array.Empty<(string, string, Phycock.Models.PeriodReflectionViewModel, string, string)>();
@@ -515,6 +517,7 @@
         const printSection = '@printSection';
         const currentWeekStart = '@weekStartIso';
         const currentMonthStart = '@monthStartIso';
+        const initialTab = '@initialTab';
         // サーバー側（DBデータ）から注入するチャート用データ
         const reportChartData = @Html.Raw(Json.Serialize(report.ReportChart));
         const timelineChartData = @Html.Raw(Json.Serialize(report.TimelineChart));
@@ -943,7 +946,11 @@
                 }
             }));
         } else {
-            $('#weekStart').val(currentWeekStart);
+            // 日付入力は週次タブ＝週開始日（日曜）、月次タブ＝月初を表示する。
+            // 週開始日は日曜へ正規化されるため、月次で 8/1 を表示していても週開始は 7/26 になる。
+            // 常に currentWeekStart を入れると「表示は8月・入力は7/26」となり、
+            // 更新も PDF 出力も入力値を使うため前月へずれる。
+            $('#weekStart').val(initialTab === 'monthly' ? currentMonthStart : currentWeekStart);
             // 「更新」: 週次レポートはサーバー再取得が必要なのでページ遷移する。
             // 現在表示中のタブ（週次/月次）を維持するため tab クエリを付与する。
             // 月次タブで日付を変えた場合は、その日付を含む月の月初へ正規化してから遷移し、
@@ -1011,12 +1018,16 @@
                 const ws = $('#weekStart').val();
                 const activeTab = document.querySelector('.nav-tabs .nav-link.active');
                 const section = activeTab?.dataset.bsTarget === '#monthly' ? 'monthly' : 'weekly';
+                // 月次は画面に表示中の月（currentMonthStart）を出力対象にする。
+                // 日付入力は日曜正規化された週開始日を持つため、$('#weekStart').val() を渡すと
+                // 8月表示のまま7月分が出力される（月初が土曜等のとき前月へずれる）。
+                const periodStart = section === 'monthly' ? currentMonthStart : ws;
 
                 if (useBrowserPrint) {
                     // Azure Windows App Service ではサーバー側 Chromium が制限されるため、
                     // 認証済みブラウザ自身で印刷用ページを描画して PDF 保存を選べるようにする。
                     const printUrl = '@Url.Action("Index", "Statistics")'
-                        + '?print=1&browserPrint=1&weekStart=' + encodeURIComponent(ws)
+                        + '?print=1&browserPrint=1&weekStart=' + encodeURIComponent(periodStart)
                         + '&section=' + section;
                     const printWindow = window.open(printUrl, '_blank');
                     if (!printWindow) {
@@ -1026,7 +1037,7 @@
                 }
 
                 const url = '@Url.Action("ExportPdf", "Statistics")'
-                    + '?weekStart=' + encodeURIComponent(ws) + '&section=' + section;
+                    + '?weekStart=' + encodeURIComponent(periodStart) + '&section=' + section;
 
                 const setLoading = (isLoading) => {
                     button.disabled = isLoading;
@@ -1085,6 +1096,15 @@
                     const isMonthly = tabBtn.dataset.bsTarget === '#monthly';
                     document.getElementById('prevWeek').title = isMonthly ? '前月' : '前週';
                     document.getElementById('nextWeek').title = isMonthly ? '次月' : '次週';
+                    // 週開始日と月初が別の月になる週（例 週開始8/30・表示9月）では、
+                    // 入力を切り替えないと「表示は9月・入力は8/30」となり更新で前月へ戻る。
+                    // 切替元タブの基準日と一致するときだけ入れ替え、利用者が入力した日付は残す。
+                    const dateInput = document.getElementById('weekStart');
+                    const fromAnchor = isMonthly ? currentWeekStart : currentMonthStart;
+                    const toAnchor = isMonthly ? currentMonthStart : currentWeekStart;
+                    if (dateInput.value === fromAnchor) {
+                        dateInput.value = toAnchor;
+                    }
                 });
             });
             // 初期表示が月次タブの場合もタイトルを設定
