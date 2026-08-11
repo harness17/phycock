@@ -152,6 +152,17 @@ ANCM Failed to Find Native Dependencies
 
 .NET 10ランタイムがApp Serviceにない場合に発生します。Azure構成を自己完結 `win-x86` で発行します。
 
+**発行プロファイルを再インポートした直後は要注意です。** ポータルから取得した `.PublishSettings` を読み込むと `phycock - Web Deploy.pubxml` が上書きされ、次の設定が既定値へ戻ります。
+
+| プロパティ | 正しい値 | 戻ると起きること |
+|---|---|---|
+| `LastUsedBuildConfiguration` | `Azure` | `Release` だと全OS分のPlaywright Nodeと `appsettings.Production.json` が混入する |
+| `RuntimeIdentifier` / `SelfContained` | `win-x86` / `true` | フレームワーク依存発行になり **500.31** が出る |
+| `EnableMSDeployBackup` | `false` | バックアップが共有1GBを二重消費する |
+| `SkipExtraFilesOnServer` | `false` | 旧発行物の残骸がサーバーに残る |
+
+発行前に「設定の編集」で 構成=`Azure` / ターゲットランタイム=`win-x86` / 自己完結=オン を目視確認してください。`.pubxml` はgit管理外のローカルファイルです。
+
 ### MSDeploy 0x80070070
 
 ```text
