@@ -230,10 +230,20 @@ namespace Tests.Statistics
                 .Returns(new List<HealthRecordEntity>());
             scheduleRepository.Setup(x => x.GetByUserAndRange("user-1", It.IsAny<DateOnly>(), It.IsAny<DateOnly>()))
                 .Returns(new List<ScheduleEntryEntity>());
-            sleepRepository.Setup(x => x.GetByUserAndRange("user-1", It.IsAny<DateTime>(), It.IsAny<DateTime>()))
-                .Returns(sleepRecords.ToList());
+            SetupSleepRange(sleepRepository, sleepRecords);
             return new StatisticsService(healthRepository.Object, sleepRepository.Object, scheduleRepository.Object);
         }
+
+        /// <summary>
+        /// 睡眠リポジトリのモック。実装と同じく RecordDate（就寝日）で範囲を絞る。
+        /// 範囲を無視して全件返すと、Service 側の取得窓を狭めてもテストが通ってしまい、
+        /// 「起床日が範囲の初日にあたる睡眠が落ちる」退行を検出できない。
+        /// </summary>
+        private static void SetupSleepRange(Mock<SleepRecordRepository> repository, params SleepRecordEntity[] records) =>
+            repository.Setup(x => x.GetByUserAndRange("user-1", It.IsAny<DateTime>(), It.IsAny<DateTime>()))
+                .Returns((string _, DateTime start, DateTime end) => records
+                    .Where(r => r.RecordDate >= start.Date && r.RecordDate < end.Date.AddDays(1))
+                    .ToList());
 
         private static SleepRecordEntity NightSleep(DateTime bedTime, DateTime wakeTime) => new()
         {
@@ -335,13 +345,12 @@ namespace Tests.Statistics
             Assert.Equal(SleepTotalsByDay(report), stats.SleepHoursData.Select(x => x ?? 0).ToList());
         }
 
-        [Fact]
-        public void GetMonthlyCalendar_PreviousNightSleepIsTheSleepThatEndedThatMorning()
+        /// <summary>6/2 に体調記録を1件だけ持つ月次カレンダーを、指定した睡眠記録で組み立てる。</summary>
+        private static MonthlyCalendarDto BuildJuneCalendarWithConditionOnSecond(params SleepRecordEntity[] sleepRecords)
         {
             var healthRepository = new Mock<HealthRecordRepository>(null!);
             var sleepRepository = new Mock<SleepRecordRepository>(null!);
             var scheduleRepository = new Mock<ScheduleEntryRepository>(null!);
-            // 6/2 の体調記録。前夜＝6/1 23:00 就寝 → 6/2 06:00 起床（7時間＝適正）
             healthRepository.Setup(x => x.GetByUserAndRange("user-1", It.IsAny<DateTime>(), It.IsAny<DateTime>()))
                 .Returns(new List<HealthRecordEntity>
                 {
@@ -355,19 +364,64 @@ namespace Tests.Statistics
                 });
             scheduleRepository.Setup(x => x.GetByUserAndRange("user-1", It.IsAny<DateOnly>(), It.IsAny<DateOnly>()))
                 .Returns(new List<ScheduleEntryEntity>());
-            sleepRepository.Setup(x => x.GetByUserAndRange("user-1", It.IsAny<DateTime>(), It.IsAny<DateTime>()))
-                .Returns(new List<SleepRecordEntity>
-                {
-                    NightSleep(new DateTime(2026, 6, 1, 23, 0, 0), new DateTime(2026, 6, 2, 6, 0, 0)),
-                });
+            SetupSleepRange(sleepRepository, sleepRecords);
             var service = new StatisticsService(healthRepository.Object, sleepRepository.Object, scheduleRepository.Object);
 
-            var calendar = service.GetMonthlyCalendar("user-1", 2026, 6);
+            return service.GetMonthlyCalendar("user-1", 2026, 6);
+        }
+
+        [Fact]
+        public void GetMonthlyCalendar_PreviousNightSleepIsTheSleepThatEndedThatMorning()
+        {
+            // 前夜＝6/1 23:00 就寝 → 6/2 06:00 起床（7時間＝適正）。
+            // 就寝日が月初より前なので、取得窓を monthStart から始めるとこの睡眠が落ちる。
+            var calendar = BuildJuneCalendarWithConditionOnSecond(
+                NightSleep(new DateTime(2026, 6, 1, 23, 0, 0), new DateTime(2026, 6, 2, 6, 0, 0)));
 
             var adequate = calendar.SleepConditionByBand.Bands.Single(x => x.Level == SleepLevel.Adequate);
             Assert.Equal(1, adequate.DayCount);
             Assert.Equal(7, adequate.AverageNightSleepHours);
             Assert.Equal(4, adequate.AverageCondition);
+        }
+
+        [Fact]
+        public void GetMonthlyCalendar_FirstDayIncludesSleepThatStartedInPreviousMonth()
+        {
+            // 5/31 23:00 就寝 → 6/1 07:00 起床（8時間）。就寝日が前月なので、
+            // 取得窓を monthStart から始めるとこの睡眠が落ち、月初日のセルが 0h になる。
+            var calendar = BuildJuneCalendarWithConditionOnSecond(
+                NightSleep(new DateTime(2026, 5, 31, 23, 0, 0), new DateTime(2026, 6, 1, 7, 0, 0)));
+
+            var june1 = calendar.Cells.Single(x => x.Date == new DateTime(2026, 6, 1));
+            Assert.Equal(8, june1.SleepTotalHours);
+        }
+
+        [Fact]
+        public void GetMonthlyCalendar_SameDayNapIsNotCountedAsPreviousNightSleep()
+        {
+            // 6/2 の日中仮眠（2時間）は起床後の出来事なので「前夜の睡眠」に含めない。
+            // 含めてしまうと 7h + 2h = 9h となり、適正ではなく過剰の帯に入る。
+            var calendar = BuildJuneCalendarWithConditionOnSecond(
+                NightSleep(new DateTime(2026, 6, 1, 23, 0, 0), new DateTime(2026, 6, 2, 6, 0, 0)),
+                new SleepRecordEntity
+                {
+                    UserId = "user-1",
+                    RecordDate = new DateTime(2026, 6, 2),
+                    StartDate = new DateTime(2026, 6, 2, 13, 0, 0),
+                    EndDate = new DateTime(2026, 6, 2, 15, 0, 0),
+                    SleepType = SleepType.DaytimeNap,
+                });
+
+            var adequate = calendar.SleepConditionByBand.Bands.Single(x => x.Level == SleepLevel.Adequate);
+            var excessive = calendar.SleepConditionByBand.Bands.Single(x => x.Level == SleepLevel.Excessive);
+            Assert.Equal(1, adequate.DayCount);
+            Assert.Equal(0, excessive.DayCount);
+            Assert.Equal(7, adequate.AverageNightSleepHours);
+            Assert.Equal(0, adequate.AverageOtherSleepHours);
+
+            // 日別セルの睡眠合計には当日の仮眠が入る（帯分析と集計対象が異なることの確認）
+            var june2 = calendar.Cells.Single(x => x.Date == new DateTime(2026, 6, 2));
+            Assert.Equal(9, june2.SleepTotalHours);
         }
     }
 }
