@@ -313,8 +313,25 @@
                     @foreach (var week in monthlyCalendar.Cells.Chunk(7))
                     {
                         // 3週ごとに改ページ（PDF出力時に週行が途中で切れないようにする）
-                        var weekBreak = weekIndex > 0 && weekIndex % 3 == 0 ? " monthly-week-break" : "";
-                        <div class="monthly-week@(weekBreak)" role="row">
+                        var isPageTop = weekIndex > 0 && weekIndex % 3 == 0;
+                        if (isPageTop)
+                        {
+                            @* 改ページ後のページ先頭にも曜日を出す。改ページを週行ではなくこのヘッダーに
+                               掛けることで、ヘッダーだけが前ページ末尾に取り残されるのを防ぐ。
+                               画面では元のヘッダーと重複するため print 時のみ表示し、
+                               支援技術にも重複して読ませないよう aria-hidden にする。 *@
+                            <div class="monthly-weekdays monthly-weekdays-repeat monthly-week-break"
+                                 role="presentation" aria-hidden="true">
+                                <div>日</div>
+                                <div>月</div>
+                                <div>火</div>
+                                <div>水</div>
+                                <div>木</div>
+                                <div>金</div>
+                                <div>土</div>
+                            </div>
+                        }
+                        <div class="monthly-week" role="row">
                             @foreach (var cell in week)
                             {
                                 var sleepClass = $"sleep-{cell.SleepLevel.ToString().ToLowerInvariant()}";
@@ -1736,9 +1753,15 @@
         page-break-before: always;
     }
 
-    /* 改ページ後の週行はヘッダーが無いので上罫線を付ける */
-    body.print-mode .monthly-week-break .monthly-day {
-        border-top: 1px solid #dee2e6;
+    /* 改ページ後の曜日ヘッダーは印刷時のみ出す。画面では元のヘッダーと重複するため隠す。 */
+    .monthly-weekdays-repeat {
+        display: none;
+    }
+
+    body.print-mode .monthly-weekdays-repeat {
+        display: grid;
+        /* ヘッダーだけがページ末尾に残ると意味を成さないので、直後の週行と切り離さない */
+        page-break-after: avoid;
     }
 
     body.print-mode .monthly-report-chart {
