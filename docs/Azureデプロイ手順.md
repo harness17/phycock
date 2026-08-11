@@ -129,6 +129,19 @@ dotnet publish Phycock/Phycock.csproj -c Azure -r win-x86 --self-contained true 
 Azureではサーバー側の `ExportPdf` を公開せず、認証済みブラウザ自身が印刷用ページを描画します。
 その他の環境では従来どおりPlaywrightでPDFを直接生成します。
 
+### サンプルデータの投入（公開デモ環境のみ）
+
+グラフや統計を確認できる状態にするには、対象Memberを作成したあとに約2年分のサンプルデータを投入します。
+
+```bash
+sqlcmd -S <server>.database.windows.net -d <db> -U <user> -P <password> -f 65001 -i scripts/sample-data.sql
+```
+
+- 対象ユーザーはスクリプト先頭の `@TargetEmail`（既定 `member1@sample.jp`）。事前に作成しておくこと。
+- 冪等なので再実行しても重複しません。作り直す場合は `@Purge` を `1` にすると、生成前に対象ユーザーの既存データを削除します。
+- 実データが入った環境では実行しないでください。
+- ポータルのクエリエディターへ貼る場合は、先頭の `SET` 2行と `GO` を削ってから貼ります（クエリエディターは既定で `QUOTED_IDENTIFIER` が ON）。2026-08-11 にこの経路で投入しました。
+
 ## 8. トラブルシューティング
 
 ### HTTP 500.31
