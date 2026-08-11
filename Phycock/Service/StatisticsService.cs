@@ -52,14 +52,16 @@ namespace Phycock.Service
         {
             var start = weekStart.Date;
             var end = start.AddDays(6);
-            var records = _sleepRecordRepository.GetByUserAndRange(userId, start, end);
+            // 取得窓は RecordDate（就寝日）で絞られる。週初日の朝に終わる睡眠は前日就寝なので、
+            // 1日前から引かないと週の初日だけ 0h になる。
+            var records = _sleepRecordRepository.GetByUserAndRange(userId, start.AddDays(-1), end);
             var result = new ChartSeriesDto();
 
             for (var day = start; day <= end; day = day.AddDays(1))
             {
                 var total = records
-                    .Where(x => x.RecordDate.Date == day)
                     .Where(x => x.EndDate.HasValue && x.EndDate.Value > x.StartDate)
+                    .Where(x => x.EndDate!.Value.Date == day)
                     .Aggregate(TimeSpan.Zero, (sum, record) => sum + (record.EndDate!.Value - record.StartDate));
 
                 result.Labels.Add(day.ToString("MM/dd"));
@@ -199,7 +201,13 @@ namespace Phycock.Service
             {
                 var prev = inMonthDays[i - 1];
                 var current = inMonthDays[i];
-                var prevSleep = Math.Round(prev.NightSleepHours + prev.OtherSleepHours, 2);
+
+                // 「前夜の睡眠」＝前日の起床から当日の起床までに取った睡眠。
+                // 睡眠は起床日に計上されるため、当日の本睡眠がその朝に起きた睡眠にあたる。
+                // 当日の他睡眠は起床後の日中仮眠で、当日の体調より後に起きた出来事なので含めない。
+                var nightSleep = current.NightSleepHours;
+                var daytimeNaps = prev.OtherSleepHours;
+                var prevSleep = Math.Round(nightSleep + daytimeNaps, 2);
 
                 // 前夜の睡眠記録が無い／当日の体調記録が無いペアは除外
                 if (prevSleep <= 0 || current.ConditionAvg is not double condition) continue;
@@ -208,8 +216,8 @@ namespace Phycock.Service
                 if (!accByLevel.TryGetValue(level, out var acc)) continue;
 
                 acc.Conditions.Add(condition);
-                acc.NightSleepHours.Add(prev.NightSleepHours);
-                acc.OtherSleepHours.Add(prev.OtherSleepHours);
+                acc.NightSleepHours.Add(nightSleep);
+                acc.OtherSleepHours.Add(daytimeNaps);
                 switch (current.ScheduleDayClass)
                 {
                     case "planned": acc.AttendDayCount++; break;
@@ -269,10 +277,12 @@ namespace Phycock.Service
                                            .OrderBy(x => x.Session)
                                            .ToList();
 
-            // 睡眠記録：当日 RecordDate のもの + 前日に始まり当日に終わるもの
+            // 睡眠記録：起床日（EndDate の日付）が当日のものだけを対象にする。
+            // 当日に重なる時間で按分すると、前夜の朝側と当夜の就寝分が同じ日に乗って
+            // 1日の合計が 15h を超えることがあるため、日跨ぎの睡眠は起床日に1回だけ数える。
+            // RecordDate（就寝日）は取得窓の絞り込み専用で、日別集計の鍵には使わない。
             var dailySleep = allSleep
-                .Where(x => x.RecordDate.Date == day
-                            || (x.EndDate.HasValue && x.StartDate.Date < day && x.EndDate.Value.Date >= day))
+                .Where(x => x.EndDate.HasValue && x.EndDate.Value > x.StartDate && x.EndDate.Value.Date == day)
                 .OrderBy(x => x.SleepType)
                 .ThenBy(x => x.StartDate)
                 .ToList();
@@ -283,16 +293,13 @@ namespace Phycock.Service
             double? feelingAvg = dailyHealth.Count == 0 ? null
                 : Math.Round(dailyHealth.Average(x => (int)x.Feeling), 2);
 
-            // 睡眠時間（本睡眠 / 他睡眠）。当日に重なる時間のみ加算。
-            var dayStart = day;
-            var dayEnd = day.AddDays(1);
+            // 睡眠時間（本睡眠 / 他睡眠）。起床日に全時間を計上する。
             double nightHours = 0, otherHours = 0;
-            foreach (var s in dailySleep.Where(s => s.EndDate.HasValue))
+            foreach (var s in dailySleep)
             {
-                var overlap = OverlapHours(s.StartDate, s.EndDate!.Value, dayStart, dayEnd);
-                if (overlap <= 0) continue;
-                if (s.SleepType == SleepType.NightSleep) nightHours += overlap;
-                else otherHours += overlap;
+                var hours = (s.EndDate!.Value - s.StartDate).TotalHours;
+                if (s.SleepType == SleepType.NightSleep) nightHours += hours;
+                else otherHours += hours;
             }
 
             var dto = new DailyReportDto
@@ -322,10 +329,9 @@ namespace Phycock.Service
             }
 
             // 睡眠記録明細：本睡眠 → 他睡眠 の順に表示
-            foreach (var s in dailySleep.Where(s => s.EndDate.HasValue))
+            foreach (var s in dailySleep)
             {
-                var hours = Math.Round(OverlapHours(s.StartDate, s.EndDate!.Value, dayStart, dayEnd), 2);
-                if (hours <= 0) continue;
+                var hours = Math.Round((s.EndDate!.Value - s.StartDate).TotalHours, 2);
                 dto.SleepRecords.Add(new SleepRecordItemDto
                 {
                     TypeLabel = s.SleepType == SleepType.NightSleep ? "本睡眠" : "他睡眠",
@@ -442,14 +448,6 @@ namespace Phycock.Service
             ScheduleStatus.Absent => "status-absent",
             _ => "status-none"
         };
-
-        /// <summary>2区間の重なり時間（時間単位）を返す。</summary>
-        private static double OverlapHours(DateTime aStart, DateTime aEnd, DateTime bStart, DateTime bEnd)
-        {
-            var s = aStart > bStart ? aStart : bStart;
-            var e = aEnd < bEnd ? aEnd : bEnd;
-            return e > s ? (e - s).TotalHours : 0;
-        }
 
         /// <summary>上部チャート用の系列データを Days から構築する。</summary>
         private static void BuildReportChart(WeeklyReportDto report)
