@@ -247,11 +247,12 @@
                 <canvas id="weeklyTimelineSampleChart"></canvas>
             </div>
             <div class="timeline-legend mt-2">
-                <span class="legend-item"><span class="legend-swatch" style="background:#5B7CFA;"></span>本睡眠</span>
-                <span class="legend-item"><span class="legend-swatch" style="background:#8DD7BF;"></span>他睡眠 / 仮眠</span>
-                <span class="legend-item"><span class="legend-swatch" style="background:#F59F00;"></span>通所予定（AM / PM）</span>
-                <span class="legend-item"><span class="legend-swatch" style="background:#198754;"></span>在宅予定（AM / PM）</span>
-                <span class="legend-item"><span class="legend-swatch" style="background:@privateColor.Border;"></span>プライベート予定（AM / PM）</span>
+                @* 塗りと同色の枠線を併記する。印刷では背景色が落ちるため枠線が唯一の手掛かりになる *@
+                <span class="legend-item"><span class="legend-swatch" style="background:#5B7CFA;border-color:#5B7CFA;"></span>本睡眠</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:#8DD7BF;border-color:#57BE9C;"></span>他睡眠 / 仮眠</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:#F59F00;border-color:#F59F00;"></span>通所予定（AM / PM）</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:#198754;border-color:#198754;"></span>在宅予定（AM / PM）</span>
+                <span class="legend-item"><span class="legend-swatch" style="background:@privateColor.Border;border-color:@privateColor.Border;"></span>プライベート予定（AM / PM）</span>
                 <span class="legend-item"><span class="legend-swatch legend-swatch-dashed"></span>通所予定 欠席（破線）</span>
                 <span class="legend-item text-muted">※ 早退時は予定時間を短縮表示</span>
             </div>
@@ -690,7 +691,7 @@
             });
         }
 
-        // 前夜の睡眠帯ごとの「翌日の体調平均」棒グラフ（画面専用）
+        // 前夜の睡眠帯ごとの「翌日の体調平均」棒グラフ。画面と月次PDFの両方で使う
         function createSleepConditionBandChart() {
             const canvas = document.getElementById('sleepConditionBandChart');
             // データ不足の月は canvas 自体が描画されない
@@ -720,6 +721,9 @@
                 },
                 options: {
                     responsive: true, maintainAspectRatio: false,
+                    // 印刷は chartsReady（rAF 2回）直後に window.print() で紙面を確定するため、
+                    // アニメーションを残すと成長途中の高さ（y軸最小の 1.0 付近）で焼き付く。
+                    animation: isPrintMode ? false : undefined,
                     plugins: {
                         legend: { display: false },
                         tooltip: {
@@ -1659,6 +1663,11 @@
         width: 1.1rem;
         height: 0.7rem;
         border-radius: 3px;
+        /* 背景色はブラウザ既定で印刷されず、塗りだけの凡例は紙面で白く消える。
+           枠線色は印刷されるため、各項目の色を枠線としても持たせて識別できるようにする。
+           border-color は指定せず、色クラスや inline style 側の値をそのまま使う。 */
+        border-width: 1.5px;
+        border-style: solid;
     }
 
     .legend-swatch-dashed {
