@@ -16,7 +16,7 @@ import { execSync } from 'child_process';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // 定数
-const SKILL_GRAPH_ROOT = path.normalize('C:/Users/harne/iCloudDrive/My-Skill-Graph/My-Skill-Graph');
+const SKILL_GRAPH_ROOT = path.normalize('C:/Users/harne/My-Skill-Graph');
 const GOALS_FILE = path.join(SKILL_GRAPH_ROOT, 'self/goals.md');
 const DECISIONS_DIR = path.join(SKILL_GRAPH_ROOT, 'decisions');
 
